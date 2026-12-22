@@ -13,6 +13,7 @@ import {
   cashSessions,
   creditAccounts,
   creditPaymentAllocations,
+  creditPayments,
   creditPlans,
   customers,
   exchangeRates,
@@ -28,6 +29,7 @@ import { cobrarFiado, cuentaDe } from './cuenta';
 import {
   cadencia,
   cuotasDeCuenta,
+  cuotasDelPago,
   estadosDeClientes,
   vencimientoDeCuota,
   type Cadencia,
@@ -87,10 +89,7 @@ beforeEach(async () => {
 });
 
 /** Fía un celular de $600.000 en `cuotas` pagos. */
-async function fiarEnCuotas(
-  cuotas = 6,
-  cad: Cadencia = cadencia('mensual'),
-) {
+async function fiarEnCuotas(cuotas = 6, cad: Cadencia = cadencia('mensual')) {
   return confirmarVenta(db, {
     lineas: [{ productId: productoId, cantidad: 10 }],
     pagos: [{ medio: 'cuenta_corriente', montoCentavos: 600_000_00 }],
@@ -556,5 +555,93 @@ describe('el recargo por financiar', () => {
     expect(r.deudaBorradaCentavos).toBe(660_000_00);
     expect(r.aDevolverCentavos).toBe(0);
     expect((await cuentaDe(db, clienteId))!.saldoCentavos).toBe(0);
+  });
+});
+
+/*
+ * El recibo mira las cuotas como estaban **ese día**, no como están hoy.
+ *
+ * Es la misma regla que ya tiene el saldo del recibo (`saldo_resultante_centavos`):
+ * un papel reimpreso en marzo tiene que decir lo mismo que el que se entregó
+ * en enero. Dos copias del mismo recibo con números distintos es la peor forma
+ * de que un papel esté mal, porque ninguna de las dos es falsa.
+ */
+/** La fila del pago, para leerle la fecha exacta que guardó la base. */
+async function pagoDe(id: string) {
+  const [p] = await db.select().from(creditPayments).where(eq(creditPayments.id, id)).limit(1);
+  return p!;
+}
+
+describe('las cuotas que explica un recibo', () => {
+  it('dice cuál cuota tapó ese pago y cuántas quedaban', async () => {
+    await fiarEnCuotas(5);
+    const cuenta = (await cuentaDe(db, clienteId))!;
+    const pago = await cobrar(120_000_00);
+
+    const r = (await cuotasDelPago(db, {
+      creditAccountId: cuenta.id,
+      pagoId: pago.id,
+      fecha: new Date(),
+    }))!;
+
+    expect(r.total).toBe(5);
+    expect(r.tocadas.map((c) => c.numero)).toEqual([1]);
+    expect(r.tocadas[0]!.imputadoCentavos).toBe(120_000_00);
+    expect(r.pendientes.map((c) => c.numero)).toEqual([2, 3, 4, 5]);
+    expect(r.faltaCentavos).toBe(480_000_00);
+  });
+
+  it('un pago posterior no cambia el recibo del anterior', async () => {
+    await fiarEnCuotas(5);
+    const cuenta = (await cuentaDe(db, clienteId))!;
+
+    const primero = await cobrar(120_000_00);
+    // Un rato después, el cliente vuelve y paga dos cuotas más.
+    await new Promise((r) => setTimeout(r, 5));
+    const segundo = await cobrar(240_000_00);
+
+    const viejo = (await cuotasDelPago(db, {
+      creditAccountId: cuenta.id,
+      pagoId: primero.id,
+      fecha: (await pagoDe(primero.id)).fecha,
+    }))!;
+    const nuevo = (await cuotasDelPago(db, {
+      creditAccountId: cuenta.id,
+      pagoId: segundo.id,
+      fecha: (await pagoDe(segundo.id)).fecha,
+    }))!;
+
+    // El primer recibo sigue diciendo lo que decía: una pagada, cuatro por pagar.
+    expect(viejo.tocadas.map((c) => c.numero)).toEqual([1]);
+    expect(viejo.pendientes).toHaveLength(4);
+    expect(viejo.faltaCentavos).toBe(480_000_00);
+
+    // El segundo cuenta la primera como ya pagada y no la vuelve a nombrar.
+    expect(nuevo.tocadas.map((c) => c.numero)).toEqual([2, 3]);
+    expect(nuevo.pendientes.map((c) => c.numero)).toEqual([4, 5]);
+    expect(nuevo.faltaCentavos).toBe(240_000_00);
+  });
+
+  it('sin plan no hay nada que explicar', async () => {
+    // El fiado sin fechas sigue siendo fiado: su recibo es el de siempre.
+    await confirmarVenta(db, {
+      lineas: [{ productId: productoId, cantidad: 1 }],
+      pagos: [{ medio: 'cuenta_corriente', montoCentavos: 60_000_00 }],
+      clienteId,
+      vendedorId: duenioId,
+      cashSessionId: sesionId,
+      terminal: 'T1',
+      idempotencyKey: 'recibo-sin-plan',
+    });
+    const cuenta = (await cuentaDe(db, clienteId))!;
+    const pago = await cobrar(50_000_00);
+
+    expect(
+      await cuotasDelPago(db, {
+        creditAccountId: cuenta.id,
+        pagoId: pago.id,
+        fecha: new Date(),
+      }),
+    ).toBeNull();
   });
 });

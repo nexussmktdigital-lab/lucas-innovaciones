@@ -299,19 +299,23 @@ test('la libreta entra con sus entregas, y no las cuenta como plata de hoy', asy
   await expect(page.getByRole('button', { name: 'Cargar la ficha' })).toBeDisabled();
 
   // Con las fechas puestas, dice qué leyó antes de guardar.
-  await page.getByLabel('La libreta').fill(
-    [
-      '1 x Auricular NETMAK NM Live *$22.000*',
-      '1 x Silla oficina *$87.000*',
-      '*ENTREGA $22.000 (16/6/26)*',
-      '1 x Glass *$3.500*',
-      '*ENTREGA $21.000 (19/06/26) (efectivo)*',
-      '*ENTREGA $44.000 (19/06/26) (tranferencia)*',
-      '*ENTREGA $50.000 (27/10/26) (tranferencia)*',
-      '1 x power bank IBEK *$36.000*',
-    ].join('\n'),
-  );
-  await expect(page.getByText(/Leí 3 compras por .*148\.500.*4 entregas por .*137\.000/s)).toBeVisible();
+  await page
+    .getByLabel('La libreta')
+    .fill(
+      [
+        '1 x Auricular NETMAK NM Live *$22.000*',
+        '1 x Silla oficina *$87.000*',
+        '*ENTREGA $22.000 (16/6/26)*',
+        '1 x Glass *$3.500*',
+        '*ENTREGA $21.000 (19/06/26) (efectivo)*',
+        '*ENTREGA $44.000 (19/06/26) (tranferencia)*',
+        '*ENTREGA $50.000 (27/10/26) (tranferencia)*',
+        '1 x power bank IBEK *$36.000*',
+      ].join('\n'),
+    );
+  await expect(
+    page.getByText(/Leí 3 compras por .*148\.500.*4 entregas por .*137\.000/s),
+  ).toBeVisible();
   // La del final no tiene entrega debajo: lo dice en vez de inventar la fecha.
   await expect(page.getByText(/queda con la fecha de la última entrega/)).toBeVisible();
 
@@ -343,9 +347,7 @@ test('la libreta entra con sus entregas, y no las cuenta como plata de hoy', asy
   await expect(movimientos).toHaveCount(4);
   await expect(movimientos.filter({ hasText: '16/06/2026' })).toContainText('Efectivo');
   await expect(movimientos.filter({ hasText: '27/10/2026' })).toContainText('Transferencia');
-  await expect(
-    movimientos.first().getByRole('link', { name: 'Imprimir recibo' }),
-  ).toBeVisible();
+  await expect(movimientos.first().getByRole('link', { name: 'Imprimir recibo' })).toBeVisible();
 
   // Ya cargada, no se ofrece de nuevo: sumar dos veces la misma deuda es el
   // error a evitar, y ahora lo que lo impide es la marca y no el saldo.
@@ -385,7 +387,10 @@ test('la libreta entra aunque el cliente ya tenga ventas, y se suma', async ({ p
   });
   await page.goto('/vender');
   await page.getByPlaceholder('Buscar por nombre').fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().waitFor();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .waitFor();
   await page.getByPlaceholder('Buscar por nombre').press('Enter');
   await elegirCliente(page, CLIENTE);
   await page.getByRole('button', { name: /^Cobrar/ }).click();
@@ -450,7 +455,10 @@ test('la mercadería devuelta vuelve al stock y baja la deuda, sin tocar la caja
   // Cuánto hay en el catálogo antes de que vuelva nada.
   await page.goto('/catalogo');
   await page.getByLabel('Buscar un producto').fill('vidrio templado');
-  const ficha = page.getByRole('listitem').filter({ hasText: /Vidrio templado/ }).first();
+  const ficha = page
+    .getByRole('listitem')
+    .filter({ hasText: /Vidrio templado/ })
+    .first();
   await expect(ficha).toBeVisible();
   const antes = Number((await ficha.innerText()).match(/Quedan (\d+)/)?.[1]);
   expect(antes).toBeGreaterThan(0);
@@ -459,7 +467,10 @@ test('la mercadería devuelta vuelve al stock y baja la deuda, sin tocar la caja
   await page.goBack();
   await page.getByRole('button', { name: 'Devolvió mercadería' }).click();
   await page.getByLabel('Buscar el producto que devolvió').fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().click();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .click();
   await page.getByLabel('Unidades').fill('2');
   await page.getByLabel('Se le descuenta').fill('9000');
   await expect(page.getByText(/Va a quedar debiendo/)).toContainText('191.000');
@@ -477,7 +488,10 @@ test('la mercadería devuelta vuelve al stock y baja la deuda, sin tocar la caja
   // Y el stock subió dos.
   await page.goto('/catalogo');
   await page.getByLabel('Buscar un producto').fill('vidrio templado');
-  const despues = page.getByRole('listitem').filter({ hasText: /Vidrio templado/ }).first();
+  const despues = page
+    .getByRole('listitem')
+    .filter({ hasText: /Vidrio templado/ })
+    .first();
   await expect(despues).toContainText(`Quedan ${antes + 2}`);
 });
 
@@ -513,7 +527,10 @@ test('la visita completa se imprime en un papel: devolvió, entregó y con cuán
   // Primero trae mercadería: se le reconocen $80.000.
   await page.getByRole('button', { name: 'Devolvió mercadería' }).click();
   await page.getByLabel('Buscar el producto que devolvió').fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().click();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .click();
   await page.getByLabel('Unidades').fill('2');
   await page.getByLabel('Se le descuenta').fill('80000');
   await page.getByRole('button', { name: 'Registrar la devolución' }).click();
@@ -573,7 +590,10 @@ test('no se puede descontar más de lo que el cliente debe', async ({ page }) =>
 
   await page.getByRole('button', { name: 'Devolvió mercadería' }).click();
   await page.getByLabel('Buscar el producto que devolvió').fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().click();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .click();
   await page.getByLabel('Se le descuenta').fill('50000');
 
   await expect(page.getByText(/Es más de lo que debe/)).toBeVisible();
@@ -1007,7 +1027,10 @@ test('cobrar una cuota imprime un recibo con el saldo que queda', async ({ page,
  * enlace vivía solo en la tarjeta del cobro recién hecho: se perdía al
  * recargar la pantalla, y con él la única forma de llegar a ese recibo.
  */
-test('el recibo de un pago se puede volver a imprimir desde la ficha', async ({ page, context }) => {
+test('el recibo de un pago se puede volver a imprimir desde la ficha', async ({
+  page,
+  context,
+}) => {
   await entrarComoDuenio(page);
   await asegurarCajaAbierta(page);
   await page.goto('/fiado');
@@ -1085,7 +1108,10 @@ test('pagó antes de tiempo: se le saca el recargo y la cuenta cierra en cero', 
   await page.goto('/vender');
   const buscador = page.getByPlaceholder('Buscar por nombre');
   await buscador.fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().waitFor();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .waitFor();
   await buscador.press('Enter');
   await elegirCliente(page, cliente);
 
@@ -1170,7 +1196,10 @@ test('fiar «cuando pueda» con recargo sube la deuda y no el precio', async ({ 
   await page.goto('/vender');
   const buscador = page.getByPlaceholder('Buscar por nombre');
   await buscador.fill('vidrio templado');
-  await page.getByRole('button', { name: /Vidrio templado/ }).first().waitFor();
+  await page
+    .getByRole('button', { name: /Vidrio templado/ })
+    .first()
+    .waitFor();
   await buscador.press('Enter');
   await elegirCliente(page, cliente);
 
@@ -1208,9 +1237,7 @@ test('fiar «cuando pueda» con recargo sube la deuda y no el precio', async ({ 
 
   // Y la deuda que queda es la del acuerdo.
   await page.goto('/fiado');
-  await expect(page.getByRole('listitem').filter({ hasText: cliente })).toContainText(
-    '$ 5.500,00',
-  );
+  await expect(page.getByRole('listitem').filter({ hasText: cliente })).toContainText('$ 5.500,00');
 });
 
 /**
@@ -1283,3 +1310,88 @@ function aPesos(texto: string): number {
   if (!m) throw new Error(`No encontré un importe en: ${texto}`);
   return Number(m[1]!.replace(/\./g, '')) * 100 + Number(m[2]);
 }
+
+/**
+ * El recibo nombra la cuota, no solo el saldo.
+ *
+ * El que paga de a poco pregunta otras dos cosas en el mostrador —«¿por qué
+ * número voy?» y «¿cuándo vence la que sigue?»— y el papel no contestaba
+ * ninguna: decía cuánto entregó y cuánto debe, y ahí terminaba.
+ */
+test('el recibo de una cuota dice cuál pagó y cuántas le quedan', async ({ page, context }) => {
+  await entrarComoDuenio(page);
+  await asegurarCajaAbierta(page);
+  await page.goto('/fiado');
+
+  /*
+   * Se cobra **la cuota que la tarjeta muestra**, no un número fijo.
+   *
+   * Un importe escrito a mano acá se desactualiza en cuanto otro test de este
+   * archivo le cobra algo a la misma clienta, y el test falla por la plata y no
+   * por el papel, que es lo que vino a mirar.
+   */
+  const tarjeta = page.getByRole('listitem').filter({ hasText: 'Rocío Ferreyra' });
+  const cuota = (await tarjeta.innerText()).match(/Cuota \d+ de \d+ · \$\s*([\d.]+),/);
+  if (!cuota) throw new Error(`La tarjeta no muestra una cuota: ${await tarjeta.innerText()}`);
+
+  await tarjeta.getByRole('button', { name: 'Recibir un pago' }).click();
+  await tarjeta.getByLabel('¿Cuánto paga?').fill(cuota[1]!.replace(/\./g, ''));
+
+  const [recibo] = await Promise.all([
+    context.waitForEvent('page'),
+    tarjeta.getByRole('button', { name: 'Registrar el pago' }).click(),
+  ]);
+  await recibo.waitForURL(/\/recibo\//, { timeout: 15_000 });
+  const papel = (await recibo.locator('.hoja').innerText()).replace(/ /g, ' ');
+
+  expect(papel).toContain('CUOTAS');
+  expect(papel).toMatch(/pagó la \d+ de \d+/);
+  expect(papel).toContain('PAGADA');
+  expect(papel).toMatch(/Le queda(n)? \d* ?cuotas?|No le queda ninguna cuota/);
+
+  /*
+   * Media hoja y una sola copia.
+   *
+   * El duplicado para el local no lo usaba nadie —el pago ya está en el
+   * sistema, con quién lo cobró y a qué hora— y gastaba media hoja en cada
+   * cuota cobrada, todos los días.
+   */
+  await expect(recibo.locator('.mitad')).toHaveCount(1);
+  expect(papel).not.toContain('DUPLICADO');
+});
+
+/**
+ * Después de un error, el mostrador puede volver a cobrar.
+ *
+ * El caso que lo pidió, tal como lo contó el local: «les da error cuando
+ * quieren cobrar e imprimir, impacta el pago pero no imprime la cuota». La
+ * clave de idempotencia se renovaba solo cuando el cobro salía bien, así que
+ * después de cualquier error el siguiente envío llegaba con la clave vieja, el
+ * servidor lo tomaba por un reintento y contestaba «ese pago ya estaba
+ * registrado». El cajero quedaba trabado con el cliente enfrente.
+ */
+test('un error no deja trabado el cobro siguiente', async ({ page, context }) => {
+  await entrarComoDuenio(page);
+  await asegurarCajaAbierta(page);
+  await page.goto('/fiado');
+
+  const tarjeta = page.getByRole('listitem').filter({ hasText: 'Gaby González' });
+  await tarjeta.getByRole('button', { name: 'Recibir un pago' }).click();
+
+  // Un error de los de todos los días: se le fue un cero.
+  await tarjeta.getByLabel('¿Cuánto paga?').fill('9000000');
+  await tarjeta.getByRole('button', { name: 'Registrar el pago' }).click();
+  await expect(tarjeta.getByRole('alert')).toBeVisible({ timeout: 15_000 });
+
+  // Lo corrige y cobra: el pago entra y el recibo sale.
+  await tarjeta.getByLabel('¿Cuánto paga?').fill('10000');
+  const [recibo] = await Promise.all([
+    context.waitForEvent('page'),
+    tarjeta.getByRole('button', { name: 'Registrar el pago' }).click(),
+  ]);
+
+  await recibo.waitForURL(/\/recibo\//, { timeout: 15_000 });
+  expect(await recibo.locator('.hoja').innerText()).toMatch(/10\.000,00/);
+  await expect(tarjeta.getByText('ya estaba registrado')).toBeHidden();
+  await expect(tarjeta).toContainText('$ 80.000,00', { timeout: 15_000 });
+});

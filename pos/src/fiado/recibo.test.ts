@@ -7,6 +7,7 @@
  * discute en el mostrador.
  */
 import { describe, expect, it } from 'vitest';
+import type { CuotaDelRecibo, CuotasDelPago } from './plan';
 import { codigoDeRecibo, generarRecibo, type DatosDelRecibo } from './recibo';
 
 const BASE: DatosDelRecibo = {
@@ -118,25 +119,32 @@ describe('el recibo', () => {
    * conserva firmado no sirve para lo único que tiene que servir, que es
    * cuando después se discute cuánto se había pagado.
    */
-  it('sale por duplicado, con una línea de corte', async () => {
+  it('sale una sola vez, para el cliente, con una línea de corte', async () => {
     const t = texto(generarRecibo(BASE));
 
-    expect(t).toContain('ORIGINAL · PARA EL CLIENTE');
+    expect(t).toContain('PARA EL CLIENTE');
     expect(t).toContain('CORTAR POR ACÁ');
-    expect(t).toContain('DUPLICADO · PARA EL LOCAL');
 
-    // Las dos copias dicen lo mismo: si una llevara otro saldo, el cliente y
-    // el local se irían con dos versiones de la misma deuda.
-    expect(t.match(/SALDO QUE QUEDA/g)).toHaveLength(2);
-    expect(t.match(/\$ 120\.000,00/g)).toHaveLength(2);
-    expect(t.match(/RC-A1B2C3D4/g)).toHaveLength(2);
+    /*
+     * El duplicado para el local ya no sale.
+     *
+     * Existía para que quedara una copia firmada en el mostrador, pero el pago
+     * ya está en el sistema con quién lo cobró y a qué hora: era una firma más
+     * que juntar y media hoja más de papel en cada cuota, todos los días.
+     */
+    expect(t).not.toContain('DUPLICADO');
+    expect(t.match(/SALDO QUE QUEDA/g)).toHaveLength(1);
+    expect(t.match(/\$ 120\.000,00/g)).toHaveLength(1);
+    expect(t.match(/RC-A1B2C3D4/g)).toHaveLength(1);
   });
 
-  it('las dos copias entran en una sola hoja', async () => {
-    // Dos hojas serían dos páginas por cada cuota cobrada.
+  it('es media hoja: una copia en una sola hoja', async () => {
     const html = generarRecibo(BASE);
     expect(html.match(/class="hoja/g)).toHaveLength(1);
-    expect(html.match(/class="mitad"/g)).toHaveLength(2);
+    expect(html.match(/class="mitad"/g)).toHaveLength(1);
+    // La clase `media` es la que apaga el alto mínimo de la hoja entera: sin
+    // ella el recibo vuelve a ocupar una A4 con la mitad de abajo en blanco.
+    expect(html).toContain('class="hoja recibo media"');
   });
 
   /*
@@ -206,5 +214,169 @@ describe('el código del recibo', () => {
     expect(codigoDeRecibo('11111111-0000-4000-8000-000000000000')).not.toBe(
       codigoDeRecibo('22222222-0000-4000-8000-000000000000'),
     );
+  });
+});
+
+/*
+ * Las cuotas en el papel.
+ *
+ * El saldo contesta «cuánto debo». El que paga en cuotas pregunta otras dos
+ * cosas en el mostrador —«¿por qué número voy?» y «¿cuándo vence la que
+ * sigue?»— y hasta acá el recibo no contestaba ninguna de las dos.
+ */
+describe('el recibo de una cuota', () => {
+  /** Un plan de cinco, con la segunda recién pagada. */
+  const cuotaDe = (numero: number, vencimiento: string): CuotaDelRecibo => ({
+    numero,
+    montoCentavos: 100_000_00,
+    pagadoAntesCentavos: 0,
+    imputadoCentavos: 0,
+    vencimiento,
+  });
+
+  const CINCO: CuotasDelPago = {
+    total: 5,
+    tocadas: [{ ...cuotaDe(2, '2026-11-22'), imputadoCentavos: 100_000_00 }],
+    pendientes: [cuotaDe(3, '2026-12-22'), cuotaDe(4, '2027-01-22'), cuotaDe(5, '2027-02-22')],
+    faltaCentavos: 300_000_00,
+  };
+
+  it('dice qué cuota pagó y cuántas le quedan', () => {
+    const t = texto(generarRecibo({ ...BASE, cuotas: CINCO }));
+
+    expect(t).toContain('pagó la 2 de 5');
+    expect(t).toContain('PAGADA');
+    expect(t).toContain('Le quedan 3 cuotas');
+    // Y cuándo es la próxima, que es la otra pregunta del mostrador.
+    expect(t).toContain('22 de diciembre de 2026');
+  });
+
+  /*
+   * La lista es corta a propósito.
+   *
+   * El calendario entero se lo llevó firmado el día de la compra, en el
+   * acuerdo de pago. Repetir las doce acá convertía la media hoja en una hoja
+   * entera otra vez, que es justo lo que se quería sacar.
+   */
+  it('nombra la que pagó y la que viene, no el calendario entero', () => {
+    const t = texto(generarRecibo({ ...BASE, cuotas: CINCO }));
+
+    expect(t).toContain('22 de diciembre de 2026');
+    expect(t).not.toContain('22 de enero de 2027');
+    // El total que falta sí está: es «lo que le queda», en un solo número.
+    expect(t).toContain('$ 300.000,00');
+  });
+
+  it('con la última cuota avisa que no le queda ninguna', () => {
+    const t = texto(
+      generarRecibo({
+        ...BASE,
+        saldoCentavos: 0,
+        cuotas: {
+          total: 5,
+          tocadas: [{ ...cuotaDe(5, '2027-02-22'), imputadoCentavos: 100_000_00 }],
+          pendientes: [],
+          faltaCentavos: 0,
+        },
+      }),
+    );
+
+    expect(t).toContain('No le queda ninguna cuota por pagar');
+    expect(t).toContain('DEUDA CANCELADA');
+  });
+
+  it('un pago que tapa dos cuotas las nombra a las dos', () => {
+    const t = texto(
+      generarRecibo({
+        ...BASE,
+        cuotas: {
+          total: 5,
+          tocadas: [
+            { ...cuotaDe(2, '2026-11-22'), imputadoCentavos: 100_000_00 },
+            { ...cuotaDe(3, '2026-12-22'), imputadoCentavos: 100_000_00 },
+          ],
+          pendientes: [cuotaDe(4, '2027-01-22'), cuotaDe(5, '2027-02-22')],
+          faltaCentavos: 200_000_00,
+        },
+      }),
+    );
+
+    expect(t).toContain('pagó las 2 y 3 de 5');
+    expect(t).toContain('Le quedan 2 cuotas');
+  });
+
+  /*
+   * Media cuota no es una cuota pagada.
+   *
+   * El que entrega la mitad y se lleva un papel que dice «PAGADA» vuelve en
+   * treinta días convencido de que esa cuota está saldada, y la discusión es
+   * en el mostrador con el papel en la mano.
+   */
+  it('una cuota pagada a medias dice cuánto falta, no «pagada»', () => {
+    const t = texto(
+      generarRecibo({
+        ...BASE,
+        cuotas: {
+          total: 5,
+          tocadas: [{ ...cuotaDe(2, '2026-11-22'), imputadoCentavos: 40_000_00 }],
+          pendientes: [
+            { ...cuotaDe(2, '2026-11-22'), imputadoCentavos: 40_000_00 },
+            cuotaDe(3, '2026-12-22'),
+          ],
+          faltaCentavos: 160_000_00,
+        },
+      }),
+    );
+
+    expect(t).not.toContain('PAGADA');
+    expect(t).toContain('pagó $ 40.000,00, falta $ 60.000,00');
+  });
+
+  it('sin plan de cuotas el recibo no habla de cuotas', () => {
+    // El fiado sin fechas sigue existiendo y su recibo es el de siempre.
+    const t = texto(generarRecibo({ ...BASE, cuotas: null }));
+    expect(t).not.toContain('CUOTAS');
+    expect(t).toContain('SALDO QUE QUEDA');
+  });
+});
+
+/*
+ * Una cuota no son «1 cuotas».
+ *
+ * Es un detalle, pero es el papel que se lleva el cliente del mostrador y lo
+ * lee entero: lo que está mal escrito ahí es lo primero que se ve.
+ */
+describe('el plural del recibo', () => {
+  it('con una sola cuota pendiente escribe «Le queda 1 cuota»', () => {
+    const t = texto(
+      generarRecibo({
+        ...BASE,
+        cuotas: {
+          total: 5,
+          tocadas: [
+            {
+              numero: 4,
+              montoCentavos: 100_000_00,
+              pagadoAntesCentavos: 0,
+              imputadoCentavos: 100_000_00,
+              vencimiento: '2027-01-22',
+            },
+          ],
+          pendientes: [
+            {
+              numero: 5,
+              montoCentavos: 100_000_00,
+              pagadoAntesCentavos: 0,
+              imputadoCentavos: 0,
+              vencimiento: '2027-02-22',
+            },
+          ],
+          faltaCentavos: 100_000_00,
+        },
+      }),
+    );
+
+    expect(t).toContain('Le queda 1 cuota');
+    expect(t).not.toContain('Le quedan 1');
   });
 });

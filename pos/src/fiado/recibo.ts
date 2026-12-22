@@ -15,11 +15,14 @@
  * estilos, misma impresora— para que el día que cambie el membrete cambien los
  * dos juntos.
  */
+import type { CuotaDelRecibo, CuotasDelPago } from '@/fiado/plan';
 import { formatearARS, formatearUSD } from '@/lib/dinero';
 import { formatearFechaHora } from '@/lib/fecha';
 import {
   documento,
   escapar,
+  fechaCorta,
+  fechaLarga,
   nombreDelMedio,
   NEGOCIO_POR_DEFECTO,
   type DatosDelNegocio,
@@ -70,6 +73,14 @@ export interface DatosDelRecibo {
    * omisión justo en el papel que se lleva.
    */
   otraDeuda?: { centavos: number; moneda: 'ARS' | 'USD' } | null;
+  /**
+   * El plan de cuotas visto desde este pago: cuál tapó y cuáles quedan.
+   *
+   * Es lo que el que paga de a poco viene a preguntar —«¿por qué número voy?»,
+   * «¿cuánto me falta?»— y lo que el saldo solo no contesta. `null` cuando la
+   * cuenta no tiene plan: el fiado sin fechas lleva el recibo de siempre.
+   */
+  cuotas?: CuotasDelPago | null;
   nota?: string | null;
   cobradoPor?: string | null;
 }
@@ -135,15 +146,114 @@ export function generarRecibo(
       </div>`
     : '';
 
-  /**
-   * Una de las dos mitades del papel.
+  /*
+   * El bloque de cuotas: cuál se pagó y cuáles le quedan.
    *
-   * El recibo entra dos veces en la misma hoja, con una línea de corte en el
-   * medio: el cliente se lleva una y la otra queda firmada en el local. Es un
-   * papel de tres renglones y un saldo, y en una hoja entera dejaba la mitad
-   * de abajo en blanco en cada pago, todos los días.
+   * El saldo grande contesta «cuánto debo»; esto contesta las otras dos
+   * preguntas del que paga en cuotas, que son «por qué número voy» y «cuándo
+   * vence la que sigue». Sin esto, el que entregaba la segunda de cinco se iba
+   * con un papel que no nombraba ninguna cuota.
    */
-  const mitad = (copia: 'ORIGINAL · PARA EL CLIENTE' | 'DUPLICADO · PARA EL LOCAL') =>
+  const falta = (c: CuotaDelRecibo) =>
+    Math.max(0, c.montoCentavos - c.pagadoAntesCentavos - c.imputadoCentavos);
+
+  const renglonDeCuota = (c: CuotaDelRecibo, pagada: boolean, cortas: boolean) => {
+    const vence = cortas
+      ? `${pagada ? 'Vencía' : 'Vence'} ${fechaCorta(c.vencimiento)}`
+      : `${pagada ? 'Vencía' : 'Vence'} el ${fechaLarga(c.vencimiento)}`;
+    /*
+     * Una cuota que se pagó en dos veces lleva el aclarado: decir «PAGADA» de
+     * la que todavía debe tres mil, o callar que este pago tapó solo una parte,
+     * es de lo que después se discute en el mostrador.
+     */
+    const estado = pagada
+      ? falta(c) > 0
+        ? ` · pagó ${cifraEn(c.imputadoCentavos, datos.monedaDeuda)}, falta ${cifraEn(falta(c), datos.monedaDeuda)}`
+        : ' · PAGADA'
+      : c.pagadoAntesCentavos > 0
+        ? ` · falta ${cifraEn(falta(c), datos.monedaDeuda)}`
+        : '';
+    return `
+      <div class="cuota">
+        <span class="cuota-n">${c.numero}</span>
+        <span class="cuota-fecha">${escapar(vence)}${escapar(estado)}</span>
+        <span class="cuota-monto">${escapar(cifraEn(c.montoCentavos, datos.monedaDeuda))}</span>
+      </div>`;
+  };
+
+  const bloqueDeCuotas = (() => {
+    const cuotas = datos.cuotas;
+    if (!cuotas) return '';
+
+    const numeros = cuotas.tocadas.map((c) => c.numero);
+    const resumen =
+      numeros.length === 0
+        ? `${cuotas.total} ${cuotas.total === 1 ? 'cuota' : 'cuotas'} en total`
+        : numeros.length === 1
+          ? `pagó la ${numeros[0]} de ${cuotas.total}`
+          : `pagó las ${numeros.slice(0, -1).join(', ')} y ${numeros.at(-1)} de ${cuotas.total}`;
+
+    /*
+     * La lista es corta a propósito: la que pagó y la que viene.
+     *
+     * El calendario entero ya se lo llevó firmado el día de la compra, en el
+     * acuerdo de pago. Repetir las doce acá convertía la media hoja en una hoja
+     * entera otra vez, que es justo lo que se quería sacar. Lo que el que paga
+     * viene a saber son tres cosas y están las tres: cuál pagó, cuándo es la
+     * próxima y cuánto le falta en total.
+     */
+    const siguiente = cuotas.pendientes.slice(0, 1);
+    const enDos = cuotas.tocadas.length + siguiente.length >= 5;
+
+    const lista = [
+      ...cuotas.tocadas.map((c) => renglonDeCuota(c, true, enDos)),
+      ...siguiente.map((c) => renglonDeCuota(c, false, enDos)),
+    ].join('');
+
+    const quedan =
+      cuotas.pendientes.length > 0
+        ? `
+    <div class="cuota">
+      <span class="cuota-n"></span>
+      <span class="cuota-fecha"><strong>${
+        cuotas.pendientes.length === 1
+          ? 'Le queda 1 cuota'
+          : `Le quedan ${cuotas.pendientes.length} cuotas`
+      }</strong>${
+        cuotas.pendientes.length > 1
+          ? `, hasta el ${escapar(fechaLarga(cuotas.pendientes.at(-1)!.vencimiento))}`
+          : ''
+      }</span>
+      <span class="cuota-monto">${escapar(cifraEn(cuotas.faltaCentavos, datos.monedaDeuda))}</span>
+    </div>`
+        : `
+    <div class="cuota">
+      <span class="cuota-n"></span>
+      <span class="cuota-fecha"><strong>No le queda ninguna cuota por pagar</strong></span>
+      <span class="cuota-monto"></span>
+    </div>`;
+
+    return `
+  <section class="cuotas">
+    <div class="cuotas-encabezado">
+      <span class="etiqueta acento">CUOTAS</span>
+      <span class="detalle-chico">${escapar(resumen)}</span>
+    </div>
+    <div class="cuotas-lista${enDos ? ' en-dos' : ''}">${lista}
+    </div>${quedan}
+  </section>`;
+  })();
+
+  /**
+   * La media hoja que se lleva el cliente.
+   *
+   * Es una sola. El recibo salía dos veces en la misma hoja —una para el
+   * cliente y un duplicado para el local— y el duplicado no lo usaba nadie: el
+   * pago ya está en el sistema, con quién lo cobró y a qué hora. Esa segunda
+   * copia era una firma más que juntar y un papel más que guardar. Queda la del
+   * cliente, se corta por la línea y listo.
+   */
+  const mitad = () =>
     `<div class="mitad">
   <header class="membrete">
     <div>
@@ -163,7 +273,7 @@ export function generarRecibo(
     <span class="tipo acento">RECIBO DE PAGO</span>
     <span class="numero">${escapar(datos.codigo)}</span>
   </div>
-  <div class="copia">${copia}</div>
+  <div class="copia">PARA EL CLIENTE</div>
 
   <div class="datos">
     <div>
@@ -201,11 +311,7 @@ export function generarRecibo(
   ${renglonDeRecargo}
   ${renglonDeCaja}
 
-  ${
-    datos.nota
-      ? `<div class="detalle-chico">${escapar(datos.nota)}</div>`
-      : ''
-  }
+  ${datos.nota ? `<div class="detalle-chico">${escapar(datos.nota)}</div>` : ''}
 
   <div class="regla-fina"></div>
 
@@ -224,7 +330,7 @@ export function generarRecibo(
     </div>
     <div class="cifra">${escapar(cifraEn(Math.max(0, datos.saldoCentavos), datos.monedaDeuda))}</div>
   </div>
-
+${bloqueDeCuotas}
   ${
     datos.otraDeuda && datos.otraDeuda.centavos > 0
       ? `<div class="aviso">
@@ -236,38 +342,42 @@ export function generarRecibo(
       : ''
   }
 
-  <section class="garantia">
-    <span class="etiqueta">CONSTANCIA</span>
-    <p>
-      El local recibió el importe detallado y lo imputó a la cuenta del cliente.
-      ${cancelada ? 'Con este pago la cuenta queda saldada.' : 'El saldo es el que queda a la fecha de este recibo.'}
-    </p>
-  </section>
-
+  <!-- La constancia se fue al pie, en un renglón.
+       Eran cuatro líneas que decían lo que el papel ya dice —que el local
+       recibió la plata y la imputó a la cuenta—, y en media hoja esas cuatro
+       líneas eran catorce milímetros que no le hacían falta a nadie. -->
   <div class="relleno"></div>
 
+  <!-- Una sola firma: la del local, que es la que le da valor al papel que se
+       lleva el cliente. La del cliente estaba porque el local se quedaba con
+       un duplicado firmado; sin ese duplicado, era una línea para firmar un
+       papel que nadie iba a juntar. -->
   <div class="firmas">
     <div>
       <div class="linea-firma"></div>
       <span>Firma y sello del local${datos.cobradoPor ? ` · ${escapar(datos.cobradoPor)}` : ''}</span>
     </div>
-    <div>
-      <div class="linea-firma"></div>
-      <span>Firma del cliente</span>
-    </div>
   </div>
 
   <footer class="pie">
-    <span>Documento no válido como factura.</span>
+    <span>${
+      cancelada
+        ? 'Con este pago la cuenta queda saldada.'
+        : 'El local recibió este importe y lo imputó a su cuenta.'
+    } Documento no válido como factura.</span>
     <span>Consultas: ${escapar(negocio.telefono ?? '')}</span>
   </footer>
 
 </div>`;
 
-  const hoja = `<section class="hoja recibo">
-${mitad('ORIGINAL · PARA EL CLIENTE')}
+  /*
+   * Media hoja, y la línea de corte **abajo**: el recibo ocupa la mitad de
+   * arriba de la A4 y la de abajo queda en blanco para la próxima vez. La línea
+   * está para que el que corta sepa dónde, no para separar dos copias.
+   */
+  const hoja = `<section class="hoja recibo media">
+${mitad()}
   <div class="corte"><span>CORTAR POR ACÁ</span></div>
-${mitad('DUPLICADO · PARA EL LOCAL')}
 </section>`;
 
   return documento(`Recibo ${datos.codigo}`, [hoja]);
