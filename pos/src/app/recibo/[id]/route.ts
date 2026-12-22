@@ -12,6 +12,7 @@ import { eq } from 'drizzle-orm';
 import { auth } from '@/auth';
 import { db } from '@/db';
 import { creditAccounts, creditPayments, customers, users } from '@/db/schema';
+import { cuotasDelPago } from '@/fiado/plan';
 import { codigoDeRecibo, generarRecibo } from '@/fiado/recibo';
 
 export const runtime = 'nodejs';
@@ -26,6 +27,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
   const [pago] = await db
     .select({
       id: creditPayments.id,
+      creditAccountId: creditPayments.creditAccountId,
       fecha: creditPayments.fecha,
       montoCentavos: creditPayments.montoCentavos,
       monedaDeuda: creditPayments.monedaDeuda,
@@ -72,8 +74,24 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
     ? { centavos: pago.saldoCentavos, moneda: 'ARS' as const }
     : { centavos: pago.saldoUsdCentavos, moneda: 'USD' as const };
 
+  /*
+   * Las cuotas, tal como estaban al momento de este pago.
+   *
+   * Es lo que el que paga de a poco viene a preguntar, y por eso va en el
+   * papel: «esta es la 2 de 5» y «le quedan tres, la próxima el 22/03». Devuelve
+   * `null` cuando la cuenta no tiene plan, y entonces el recibo sale como
+   * siempre: el fiado sin fechas sigue siendo fiado.
+   */
+  const cuotas = await cuotasDelPago(db, {
+    creditAccountId: pago.creditAccountId,
+    pagoId: pago.id,
+    fecha: pago.fecha,
+    moneda: pago.monedaDeuda,
+  });
+
   const html = generarRecibo({
     codigo: codigoDeRecibo(pago.id),
+    cuotas,
     fecha: pago.fecha,
     cliente: pago.cliente,
     documento: pago.documento,

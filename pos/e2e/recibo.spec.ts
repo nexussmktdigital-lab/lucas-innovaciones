@@ -10,13 +10,45 @@ import { generarRecibo, type DatosDelRecibo } from '../src/fiado/recibo';
  * el comprobante de venta —una hoja que se pasa un milímetro y sale una
  * página de más, con el pie solo— y que solo se ve imprimiendo.
  *
- * Lo que se sostiene acá es que **una copia nunca necesita dos páginas**. Con
- * eso, el `break-inside: avoid` del CSS alcanza: la copia que no entre al pie
- * de la hoja se va entera a la siguiente, y nunca se parte una firma al
- * medio.
+ * Lo que se sostiene acá son dos cosas. Que el recibo **nunca necesita dos
+ * páginas**, ni en el peor caso. Y que el de todos los días es **media hoja**:
+ * es lo que el local pidió —una sola copia, para el cliente, que se corta y se
+ * entrega— y es algo que solo se comprueba midiendo.
  */
 
 const A4_MM = 297;
+
+/*
+ * El techo de la media hoja.
+ *
+ * Media A4 son 148,5mm. El margen es para lo que el papel no controla —el
+ * nombre largo del cliente, un importe de siete cifras— y no para que el
+ * recibo crezca sin que nadie se entere: medido, el caso de todos los días da
+ * alrededor de 152mm.
+ */
+const MEDIA_HOJA_MM = 160;
+
+/** Un plan de cinco cuotas con la segunda recién pagada. */
+const CUOTAS: DatosDelRecibo['cuotas'] = {
+  total: 5,
+  tocadas: [
+    {
+      numero: 2,
+      montoCentavos: 100_000_00,
+      pagadoAntesCentavos: 0,
+      imputadoCentavos: 100_000_00,
+      vencimiento: '2026-11-22',
+    },
+  ],
+  pendientes: ['2026-12-22', '2027-01-22', '2027-02-22'].map((vencimiento, i) => ({
+    numero: i + 3,
+    montoCentavos: 100_000_00,
+    pagadoAntesCentavos: 0,
+    imputadoCentavos: 0,
+    vencimiento,
+  })),
+  faltaCentavos: 300_000_00,
+};
 
 const BASE: DatosDelRecibo = {
   codigo: 'RC-A1B2C3D4',
@@ -61,11 +93,14 @@ const CASOS: { nombre: string; datos: DatosDelRecibo }[] = [
     nombre: 'con deuda en las dos monedas',
     datos: { ...BASE, otraDeuda: { centavos: 600_00, moneda: 'USD' } },
   },
+  { nombre: 'una cuota de un plan', datos: { ...BASE, cuotas: CUOTAS } },
   {
-    // El más alto de todos: dos monedas, el renglón de la caja y nota larga.
+    // El más alto de todos: dos monedas, el renglón de la caja, nota larga y
+    // el bloque de cuotas.
     nombre: 'el peor caso',
     datos: {
       ...BASE,
+      cuotas: CUOTAS,
       monedaDeuda: 'USD',
       montoCentavos: 200_00,
       saldoCentavos: 400_00,
@@ -78,25 +113,22 @@ const CASOS: { nombre: string; datos: DatosDelRecibo }[] = [
 ];
 
 for (const caso of CASOS) {
-  test(`una copia entra en una página: ${caso.nombre}`, async ({ page }) => {
+  test(`el recibo entra en una página: ${caso.nombre}`, async ({ page }) => {
     const copias = await copiasEnMm(page, generarRecibo(caso.datos));
 
-    expect(copias).toHaveLength(2);
-    for (const alto of copias) expect(alto).toBeLessThan(A4_MM);
-
-    // Y las dos miden lo mismo: son el mismo papel dos veces.
-    expect(copias[0]).toBe(copias[1]);
+    // Una sola copia, la del cliente: el duplicado para el local ya no sale.
+    expect(copias).toHaveLength(1);
+    expect(copias[0]).toBeLessThan(A4_MM);
   });
 }
 
-test('el pago de todos los días entra dos veces en una sola hoja', async ({ page }) => {
+test('el pago de una cuota es media hoja', async ({ page }) => {
   /*
-   * El caso común —una deuda, un medio, sin nota— tiene que salir en UNA
-   * página con las dos copias: es lo que justifica imprimirlas juntas en vez
-   * de gastar una hoja por copia. Si no entrara, serían dos hojas por cada
-   * cuota cobrada, todos los días.
+   * El caso de todos los días —una cuota de un plan, un medio, sin nota— tiene
+   * que entrar en media carilla. Es lo que se pidió del mostrador: el papel se
+   * corta por la línea y se entrega, y la mitad de abajo no se gasta.
    */
-  await page.setContent(generarRecibo(BASE));
+  await page.setContent(generarRecibo({ ...BASE, cuotas: CUOTAS }));
 
   /*
    * Se mide la hoja entera y no la suma de sus partes: sumar lo que uno cree
@@ -112,5 +144,5 @@ test('el pago de todos los días entra dos veces en una sola hoja', async ({ pag
     return el.getBoundingClientRect().height / px;
   });
 
-  expect(hoja).toBeLessThanOrEqual(A4_MM);
+  expect(hoja).toBeLessThanOrEqual(MEDIA_HOJA_MM);
 });

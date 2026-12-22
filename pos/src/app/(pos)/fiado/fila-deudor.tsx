@@ -256,12 +256,32 @@ export default function FilaDeudor({
   }, [abierto, moneda]);
 
   useEffect(() => {
+    // Nada todavía: el formulario recién se abrió o el servidor no contestó.
+    if (!resultado.ok && !resultado.error) return;
+
+    /*
+     * La clave se renueva con **cualquier** respuesta, no solo con el cobro
+     * que salió bien.
+     *
+     * Antes se renovaba únicamente al cobrar, y eso dejaba al mostrador
+     * trabado: después de un error —de los de verdad y de los que avisan que
+     * algo ya estaba cargado— el siguiente envío llegaba con la misma clave, el
+     * servidor lo tomaba por un reintento y contestaba «ese pago ya estaba
+     * registrado». El cajero volvía a apretar y volvía a leer lo mismo, con el
+     * cliente enfrente y la plata en el mostrador.
+     *
+     * Renovarla acá no afloja nada: mientras el formulario está abierto y el
+     * envío viaja, la clave no cambia, y eso es lo que impide que un doble clic
+     * cobre dos veces. Lo que cambia es que una respuesta ya contestada no
+     * bloquea la próxima.
+     */
+    setClave(nuevaClave());
+
     if (resultado.ok) {
       setAbierto(false);
-      setClave(nuevaClave());
       setRecargo(null);
     }
-  }, [resultado.ok]);
+  }, [resultado.ok, resultado.error, resultado.pagoId]);
 
   /*
    * El recibo, en la ventana que se abrió al apretar.
@@ -328,8 +348,10 @@ export default function FilaDeudor({
                 {d.estado.proxima ? (
                   <>
                     Cuota {d.estado.proxima.numero} de {d.estado.cuotasTotales} ·{' '}
-                    <span className="tabular">{comoSeEscribe(d.estado.proxima.faltaCentavos, d.moneda)}</span> ·{' '}
-                    {d.estado.color === 'rojo' ? 'vencía el' : 'vence el'}{' '}
+                    <span className="tabular">
+                      {comoSeEscribe(d.estado.proxima.faltaCentavos, d.moneda)}
+                    </span>{' '}
+                    · {d.estado.color === 'rojo' ? 'vencía el' : 'vence el'}{' '}
                     {comoSeLee(d.estado.proxima.vencimiento)}
                   </>
                 ) : (
@@ -646,7 +668,22 @@ export default function FilaDeudor({
 
             {resultado.error ? (
               <p role="alert" className="text-sm font-medium text-(--color-error)">
-                {resultado.error}
+                {resultado.error}{' '}
+                {/* Un error con id de pago significa que el pago existe: el que
+                    avisa que ya estaba cargado, o el que se cae después de que
+                    la plata entró. En esos dos casos el cliente está esperando
+                    su recibo, y antes era justo el único que no se podía
+                    imprimir. */}
+                {resultado.pagoId ? (
+                  <a
+                    href={`/recibo/${resultado.pagoId}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline underline-offset-2"
+                  >
+                    Imprimir el recibo
+                  </a>
+                ) : null}
               </p>
             ) : null}
 

@@ -266,10 +266,9 @@ export function generarTicket(
 ): string {
   const negocio = opciones.negocio ?? NEGOCIO_POR_DEFECTO;
   const copia = opciones.copia ?? 'cliente';
-  return documento(
-    `${copia === 'acuerdo' ? 'Acuerdo de pago' : 'Comprobante'} ${datos.numero}`,
-    [hojaDelComprobante(datos, negocio, copia)],
-  );
+  return documento(`${copia === 'acuerdo' ? 'Acuerdo de pago' : 'Comprobante'} ${datos.numero}`, [
+    hojaDelComprobante(datos, negocio, copia),
+  ]);
 }
 
 /**
@@ -430,8 +429,7 @@ function hojaDelComprobante(
        * que pactó, y dos cifras al lado de un mismo producto es justo la
        * discusión que se quiere evitar—.
        */
-      const porUnidad =
-        l.cantidad > 1 ? `${l.cantidad} × ${cifraAca(unitario)}` : (l.sku ?? '');
+      const porUnidad = l.cantidad > 1 ? `${l.cantidad} × ${cifraAca(unitario)}` : (l.sku ?? '');
 
       return `
       <div class="renglon">
@@ -706,11 +704,7 @@ function hojaDelComprobante(
  * hoja de estilos, asi que pisa lo de arriba sin tener que pelear
  * especificidad, y lo que no lo use no paga nada.
  */
-export function documento(
-  titulo: string,
-  hojas: readonly string[],
-  estiloExtra = '',
-): string {
+export function documento(titulo: string, hojas: readonly string[], estiloExtra = ''): string {
   return `<!doctype html>
 <html lang="es-AR">
 <head>
@@ -864,6 +858,16 @@ export function documento(
    */
   .hoja.recibo { padding: 10mm 20mm; }
   /*
+   * El recibo de un pago es media hoja y nada más.
+   *
+   * El alto mínimo de 296mm es de la hoja entera —el comprobante de venta, que
+   * llena una A4— y acá sobraba: con una sola copia dejaba media carilla en
+   * blanco y, peor, el navegador le sumaba una segunda página de regalo cuando
+   * el bloque de cuotas pasaba el milímetro de redondeo. En cero, el papel mide
+   * lo que mide el recibo.
+   */
+  .hoja.recibo.media { min-height: 0; padding: 7mm 18mm 2mm; }
+  /*
    * Una copia no se parte entre dos páginas.
    *
    * Las dos entran en una hoja en el caso de todos los días, pero un cliente
@@ -892,6 +896,28 @@ export function documento(
   .mitad .aviso { margin-top: 2.5mm; padding: 2mm 3mm; font-size: 8pt; }
   .mitad .firmas { margin-top: 4mm; }
   .mitad .pie { margin-top: 3mm; padding-top: 2mm; }
+  /*
+   * El apretado de la media hoja, y solo de la media hoja.
+   *
+   * Va colgado de .hoja.recibo.media y no de .mitad porque el comprobante
+   * del día usa las mismas clases y ahí entran dos copias en una A4: lo que
+   * acá es aire de más, allá es lo que separa una copia de la otra.
+   *
+   * Los milímetros salieron de medir el papel en el navegador, no a ojo: con
+   * los aires de la hoja entera el recibo daba 195mm y la «media hoja» se
+   * comía tres cuartos de la carilla.
+   */
+  .hoja.recibo.media .datos { margin-top: 2mm; }
+  .hoja.recibo.media .regla-fina { margin-top: 2mm; }
+  .hoja.recibo.media .renglon { padding: 1mm 0 1.5mm; }
+  .hoja.recibo.media .cuotas { margin-top: 2.5mm; padding: 2mm 4mm; }
+  .hoja.recibo.media .cuota { padding: 0.8mm 0; margin-top: 0.8mm; }
+  .hoja.recibo.media .cuota:first-of-type { margin-top: 0.8mm; }
+  .hoja.recibo.media .cuota-fecha { font-size: 8.5pt; }
+  .hoja.recibo.media .total { margin-top: 2.5mm; padding: 3mm 6mm; }
+  .hoja.recibo.media .firmas { margin-top: 3mm; }
+  .hoja.recibo.media .pie { margin-top: 2mm; }
+  .hoja.recibo.media .corte { margin: 1.5mm 0 0; }
 
   /* La línea de corte: se ve, se entiende y no gasta tinta de más. */
   .corte {

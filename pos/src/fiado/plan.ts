@@ -23,7 +23,13 @@
  *     tapa lo que está atrasado antes que lo que todavía no venció.
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm';
-import { creditAccounts, creditPaymentAllocations, creditPlans, installments } from '@/db/schema';
+import {
+  creditAccounts,
+  creditPaymentAllocations,
+  creditPayments,
+  creditPlans,
+  installments,
+} from '@/db/schema';
 import type { BaseDatos } from '@/db/tipos';
 import { diasEntre, sumarDias, sumarMeses } from '@/lib/fecha';
 import { repartir } from '@/lib/dinero';
@@ -633,4 +639,113 @@ export async function estadosDeClientes(
   }
 
   return estados;
+}
+
+/** Una cuota tal como la ve el recibo de un pago. */
+export interface CuotaDelRecibo {
+  numero: number;
+  montoCentavos: number;
+  /** Lo que ya tenía pago ANTES de este cobro. */
+  pagadoAntesCentavos: number;
+  /** Lo que este cobro le imputó. */
+  imputadoCentavos: number;
+  vencimiento: string;
+}
+
+/** El plan de cuotas visto desde un pago: lo que tapó y lo que quedó. */
+export interface CuotasDelPago {
+  /** Cuántas cuotas tiene la cuenta en esa moneda, para poder decir «2 de 5». */
+  total: number;
+  /** Las que este pago tocó, de la más vieja a la más nueva. */
+  tocadas: CuotaDelRecibo[];
+  /** Las que seguían debiendo algo después de este pago. */
+  pendientes: CuotaDelRecibo[];
+  /** Lo que faltaba de todas las pendientes, sumado. */
+  faltaCentavos: number;
+}
+
+/**
+ * Las cuotas que explica el recibo de un pago: cuál se pagó y cuáles quedan.
+ *
+ * El que viene a pagar una cuota no pregunta por el saldo, pregunta **por qué
+ * número va**. El saldo ya estaba en el papel; lo que faltaba era el renglón
+ * que dice «esta es la 2 de 5» y «le quedan tres, la próxima el 22/03».
+ *
+ * Se calcula **al momento de ese pago** y no al de hoy, igual que
+ * `saldo_resultante_centavos`: un recibo que se reimprime en marzo tiene que
+ * decir lo mismo que el que se entregó en enero. Por eso no mira
+ * `installments.pagado_centavos` —que es el de ahora— sino la suma de las
+ * imputaciones de los pagos anteriores a éste. Dos copias del mismo recibo con
+ * números distintos es la peor forma de que un papel esté mal.
+ *
+ * Devuelve `null` cuando la cuenta no tiene plan: el fiado sin fechas sigue
+ * existiendo y su recibo es el de siempre, sin bloque de cuotas.
+ */
+export async function cuotasDelPago(
+  db: BaseDatos,
+  datos: {
+    creditAccountId: string;
+    pagoId: string;
+    /** La fecha de ese pago, para saber cuáles son «los anteriores». */
+    fecha: Date;
+    moneda?: 'ARS' | 'USD';
+  },
+): Promise<CuotasDelPago | null> {
+  const cuotas = await cuotasDeCuenta(db, datos.creditAccountId, datos.moneda ?? 'ARS');
+  if (cuotas.length === 0) return null;
+
+  const filas = await db
+    .select({
+      installmentId: creditPaymentAllocations.installmentId,
+      pagoId: creditPaymentAllocations.creditPaymentId,
+      montoCentavos: creditPaymentAllocations.montoCentavos,
+      fecha: creditPayments.fecha,
+    })
+    .from(creditPaymentAllocations)
+    .innerJoin(creditPayments, eq(creditPayments.id, creditPaymentAllocations.creditPaymentId))
+    .where(
+      inArray(
+        creditPaymentAllocations.installmentId,
+        cuotas.map((c) => c.id),
+      ),
+    );
+
+  const esteMs = datos.fecha.getTime();
+  const antes = new Map<string, number>();
+  const ahora = new Map<string, number>();
+
+  for (const f of filas) {
+    if (f.pagoId === datos.pagoId) {
+      ahora.set(f.installmentId, (ahora.get(f.installmentId) ?? 0) + f.montoCentavos);
+      continue;
+    }
+    // El id desempata dos pagos del mismo instante, que es lo que pasa cuando
+    // el mostrador carga dos cobros seguidos: sin desempate, cada copia del
+    // recibo podría contar al otro pago como anterior o como posterior.
+    const ms = f.fecha.getTime();
+    const esAnterior = ms < esteMs || (ms === esteMs && f.pagoId < datos.pagoId);
+    if (esAnterior) {
+      antes.set(f.installmentId, (antes.get(f.installmentId) ?? 0) + f.montoCentavos);
+    }
+  }
+
+  const vistas = cuotas.map((c) => ({
+    numero: c.numero,
+    montoCentavos: c.montoCentavos,
+    pagadoAntesCentavos: antes.get(c.id) ?? 0,
+    imputadoCentavos: ahora.get(c.id) ?? 0,
+    vencimiento: c.vencimiento,
+  }));
+
+  const falta = (c: CuotaDelRecibo) =>
+    Math.max(0, c.montoCentavos - c.pagadoAntesCentavos - c.imputadoCentavos);
+
+  const pendientes = vistas.filter((c) => falta(c) > 0);
+
+  return {
+    total: cuotas.length,
+    tocadas: vistas.filter((c) => c.imputadoCentavos > 0),
+    pendientes,
+    faltaCentavos: pendientes.reduce((suma, c) => suma + falta(c), 0),
+  };
 }

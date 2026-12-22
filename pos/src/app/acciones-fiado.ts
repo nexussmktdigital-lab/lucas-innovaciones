@@ -234,8 +234,20 @@ export async function cobrarFiadoAccion(
   const necesitaCotizacion = pagaConDolares !== (monedaDeuda === 'USD');
   const cotizacion = necesitaCotizacion ? await cotizacionVigente(db) : null;
 
+  /*
+   * El `try` abraza **solo** el cobro, y por una razón concreta.
+   *
+   * Antes abrazaba también lo de abajo —el refresco de las pantallas y el
+   * armado del mensaje—, y cualquier cosa que fallara después de que la
+   * transacción cerrara caía en el mismo `catch`, que contesta «No se tocó
+   * nada: probá de nuevo». El pago estaba cobrado y el papel decía lo
+   * contrario: el mostrador lo cargaba otra vez, la clave de idempotencia lo
+   * frenaba, y el cliente se iba sin recibo con la cuota ya pagada. Es
+   * exactamente lo que se reportó del local.
+   */
+  let r;
   try {
-    const r = await cobrarFiado(db, {
+    r = await cobrarFiado(db, {
       customerId,
       montoCentavos,
       recargoCentavos,
@@ -250,10 +262,25 @@ export async function cobrarFiadoAccion(
       idempotencyKey: String(datos.get('clave') ?? randomUUID()),
       nota: String(datos.get('nota') ?? '').trim() || null,
     });
+  } catch (error) {
+    if (error instanceof ErrorFiado) return { error: error.message };
+    console.error('[fiado] Falló el cobro:', error);
+    return { error: 'No se pudo registrar el cobro. No se tocó nada: probá de nuevo.' };
+  }
 
+  /*
+   * De acá para abajo el pago ya está cobrado y nada puede devolver un error
+   * que diga lo contrario. Si el refresco falla, el pago sigue estando: se
+   * anota en el log y la pantalla se entera en la próxima navegación.
+   */
+  try {
     refrescar();
     revalidatePath('/caja');
+  } catch (error) {
+    console.error('[fiado] El cobro entró pero falló el refresco de las pantallas:', error);
+  }
 
+  {
     /*
      * Un cobro que ya existía no se anuncia como cobrado.
      *
@@ -265,9 +292,13 @@ export async function cobrarFiadoAccion(
      */
     if (r.yaExistia) {
       return {
+        // El id va igual: el pago existe, y lo que el cliente está esperando es
+        // su recibo. Sin esto, el único cobro que de verdad entró era el único
+        // que no se podía imprimir.
+        pagoId: r.id,
         error:
           'Ese pago ya estaba registrado, así que no se cobró de nuevo. ' +
-          'Si el cliente está pagando otra vez, recargá la pantalla y cargalo.',
+          'El recibo es el de abajo. Si el cliente está pagando otra vez, cargalo de nuevo.',
       };
     }
 
@@ -300,10 +331,6 @@ export async function cobrarFiadoAccion(
           ? `Cobrado ${cifra(r.montoCentavos)}.${conRecargo}${enCaja} Quedó al día${r.monedaDeuda === 'USD' ? ' con los dólares' : ''}.`
           : `Cobrado ${cifra(r.montoCentavos)}.${conRecargo}${enCaja} Le queda una deuda de ${cifra(r.saldoCentavos)}.`,
     };
-  } catch (error) {
-    if (error instanceof ErrorFiado) return { error: error.message };
-    console.error('[fiado] Falló el cobro:', error);
-    return { error: 'No se pudo registrar el cobro. No se tocó nada: probá de nuevo.' };
   }
 }
 
